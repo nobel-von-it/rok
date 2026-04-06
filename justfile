@@ -21,3 +21,9 @@ build-release:
 # Benchmarking
 bench:
     cargo bench
+
+# Install the binary to ~/.cargo/bin
+install: build-release
+    @mkdir -p ~/.cargo/bin
+    @cp target/release/rok ~/.cargo/bin/rok
+    @echo "rok installed successfully to ~/.cargo/bin/rok"
