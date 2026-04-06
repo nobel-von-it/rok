@@ -28,10 +28,6 @@ struct Args {
     #[arg(long, value_enum, default_value_t = SortColumn::Code)]
     sort: SortColumn,
 
-    /// Path to a custom languages.json file
-    #[arg(long)]
-    languages: Option<PathBuf>,
-
     /// Show detailed analytics (inline/block/doc comments, load breakdown)
     #[arg(long)]
     detailed: bool,
@@ -66,10 +62,8 @@ fn main() {
     env_logger::init();
     let args = Args::parse();
 
-    let languages = load_languages(args.languages.as_deref());
-
     let start_time = Instant::now();
-    log::info!("Starting scan... Found {} languages.", languages.len());
+    log::info!("Starting scan...");
 
     let mut walk_builder = WalkBuilder::new(&args.path);
     let exclude_list = args.exclude.clone();
@@ -103,9 +97,10 @@ fn main() {
     let results: BTreeMap<String, FileStats> = entries
         .into_par_iter()
         .filter_map(|path| {
-            let lang = detect_language(&path, &languages)?;
-            match analyze_file(&path, &lang) {
-                Ok(stats) => Some((lang.name.clone(), stats)),
+            let ext = path.extension()?.to_str()?;
+            let (_, rules) = get_language_info(ext)?;
+            match analyze_file(&path, &rules) {
+                Ok(stats) => Some((rules.name.to_string(), stats)),
                 Err(err) => {
                     log::warn!("Skipping file {:?}: {}", path, err);
                     None
@@ -138,14 +133,10 @@ fn main() {
             render_markdown(&results, args.sort, args.detailed);
         }
         OutputFormat::Json => {
-            if let Ok(json) = serde_json::to_string_pretty(&results) {
-                println!("{}", json);
-            }
+            render_json(&results);
         }
         OutputFormat::Yaml => {
-            if let Ok(yaml) = serde_yaml::to_string(&results) {
-                println!("{}", yaml);
-            }
+            render_yaml(&results);
         }
         OutputFormat::Csv => {
             render_csv(&results, args.detailed);
@@ -321,45 +312,73 @@ fn render_markdown(results: &BTreeMap<String, FileStats>, sort_col: SortColumn, 
     println!("{}", footer);
 }
 
+fn render_json(results: &BTreeMap<String, FileStats>) {
+    println!("{{");
+    for (i, (lang, stats)) in results.iter().enumerate() {
+        print!("  \"{}\": {{", lang);
+        print!("\"files\": {}, ", stats.files);
+        print!("\"total\": {}, ", stats.total);
+        print!("\"code\": {}, ", stats.code);
+        print!("\"comment\": {}, ", stats.comment);
+        print!("\"blank\": {}, ", stats.blank);
+        print!("\"low_load\": {}, ", stats.low_load);
+        print!("\"medium_load\": {}, ", stats.medium_load);
+        print!("\"high_load\": {}, ", stats.high_load);
+        print!("\"inline\": {}, ", stats.inline_comments);
+        print!("\"block\": {}, ", stats.block_comments);
+        print!("\"doc\": {}", stats.doc_comments);
+        print!("}}");
+        if i < results.len() - 1 {
+            println!(",");
+        } else {
+            println!("");
+        }
+    }
+    println!("}}");
+}
+
+fn render_yaml(results: &BTreeMap<String, FileStats>) {
+    for (lang, stats) in results {
+        println!("{}:", lang);
+        println!("  files: {}", stats.files);
+        println!("  total: {}", stats.total);
+        println!("  code: {}", stats.code);
+        println!("  comment: {}", stats.comment);
+        println!("  blank: {}", stats.blank);
+        println!("  low_load: {}", stats.low_load);
+        println!("  medium_load: {}", stats.medium_load);
+        println!("  high_load: {}", stats.high_load);
+        println!("  inline: {}", stats.inline_comments);
+        println!("  block: {}", stats.block_comments);
+        println!("  doc: {}", stats.doc_comments);
+    }
+}
+
 fn render_csv(results: &BTreeMap<String, FileStats>, detailed: bool) {
-    let mut writer = csv::Writer::from_writer(std::io::stdout());
-    let mut header = vec!["Language", "Files", "Lines", "Code", "Comments"];
+    let mut header = String::from("Language,Files,Lines,Code,Comments");
     if detailed {
-        header.extend(vec!["Inline", "Block", "Doc"]);
+        header.push_str(",Inline,Block,Doc");
     }
-    header.push("Blank");
+    header.push_str(",Blank");
     if detailed {
-        header.extend(vec!["LowLoad", "HighLoad"]);
+        header.push_str(",LowLoad,HighLoad");
     }
-    header.push("Density");
-    let _ = writer.write_record(&header);
+    header.push_str(",Density");
+    println!("{}", header);
     
     for (lang, stats) in results {
-        let mut row = vec![
-            lang.clone(),
-            stats.files.to_string(),
-            stats.total.to_string(),
-            stats.code.to_string(),
-            stats.comment.to_string(),
-        ];
+        let mut row = format!("{},{},{},{},{}",
+            lang, stats.files, stats.total, stats.code, stats.comment);
         if detailed {
-            row.extend(vec![
-                stats.inline_comments.to_string(),
-                stats.block_comments.to_string(),
-                stats.doc_comments.to_string(),
-            ]);
+            row.push_str(&format!(",{},{},{}", stats.inline_comments, stats.block_comments, stats.doc_comments));
         }
-        row.push(stats.blank.to_string());
+        row.push_str(&format!(",{}", stats.blank));
         if detailed {
-            row.extend(vec![
-                stats.low_load.to_string(),
-                stats.high_load.to_string(),
-            ]);
+            row.push_str(&format!(",{},{}", stats.low_load, stats.high_load));
         }
-        row.push(format!("{:.1}", calculate_density(stats)));
-        let _ = writer.write_record(&row);
+        row.push_str(&format!(",{}", calculate_density(stats)));
+        println!("{}", row);
     }
-    let _ = writer.flush();
 }
 
 fn render_metrics(results: &BTreeMap<String, FileStats>, duration: std::time::Duration) {
