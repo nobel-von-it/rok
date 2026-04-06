@@ -27,6 +27,10 @@ struct Args {
     /// Column to sort by
     #[arg(long, value_enum, default_value_t = SortColumn::Code)]
     sort: SortColumn,
+
+    /// Path to a custom languages.json file
+    #[arg(long)]
+    languages: Option<PathBuf>,
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,8 +47,10 @@ fn main() {
     env_logger::init();
     let args = Args::parse();
 
+    let languages = load_languages(args.languages.as_deref());
+
     let start_time = Instant::now();
-    log::info!("Starting scan of {:?}", args.path);
+    log::info!("Starting scan... Found {} languages.", languages.len());
 
     let mut walk_builder = WalkBuilder::new(&args.path);
     let exclude_list = args.exclude.clone();
@@ -78,9 +84,9 @@ fn main() {
     let results: BTreeMap<String, FileStats> = entries
         .into_par_iter()
         .filter_map(|path| {
-            let lang = detect_language(&path)?;
-            match analyze_file(&path, lang) {
-                Ok(stats) => Some((lang.name.to_string(), stats)),
+            let lang = detect_language(&path, &languages)?;
+            match analyze_file(&path, &lang) {
+                Ok(stats) => Some((lang.name.clone(), stats)),
                 Err(err) => {
                     log::warn!("Skipping file {:?}: {}", path, err);
                     None

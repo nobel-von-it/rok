@@ -1,0 +1,62 @@
+[
+  {
+    "name": "Rust",
+    "extensions": ["rs"],
+    "line_comment": "//",
+    "multi_line": ["/*", "*/"]
+  },
+  {
+    "name": "Python",
+    "extensions": ["py"],
+    "line_comment": "#",
+    "multi_line": ["\"\"\"", "\"\"\""]
+  },
+  {
+    "name": "JavaScript",
+    "extensions": ["js", "jsx"],
+    "line_comment": "//",
+    "multi_line": ["/*", "*/"]
+  },
+  {
+    "name": "TypeScript",
+    "extensions": ["ts", "tsx"],
+    "line_comment": "//",
+    "multi_line": ["/*", "*/"]
+  },
+  {
+    "name": "Haskell",
+    "extensions": ["hs"],
+    "line_comment": "--",
+    "multi_line": ["{-", "-}"]
+  },
+  {
+    "name": "SQL",
+    "extensions": ["sql"],
+    "line_comment": "--",
+    "multi_line": ["/*", "*/"]
+  },
+  {
+    "name": "C++",
+    "extensions": ["cpp", "hpp", "cxx", "cc"],
+    "line_comment": "//",
+    "multi_line": ["/*", "*/"]
+  },
+  {
+    "name": "HTML",
+    "extensions": ["html", "htm"],
+    "line_comment": "",
+    "multi_line": ["<!--", "-->"]
+  },
+  {
+    "name": "CSS",
+    "extensions": ["css"],
+    "line_comment": "",
+    "multi_line": ["/*", "*/"]
+  },
+  {
+    "name": "Markdown",
+    "extensions": ["md"],
+    "line_comment": "",
+    "multi_line": null
+  }
+]
