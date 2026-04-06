@@ -71,66 +71,78 @@ fn main() {
     let start_time = Instant::now();
     log::info!("Starting scan...");
 
+    let (tx, rx) = std::sync::mpsc::channel();
+    let exclude_list_clone = args.exclude.clone();
+
     let mut walk_builder = WalkBuilder::new(&args.path);
     walk_builder.follow_links(args.follow_links);
-    let exclude_list = args.exclude.clone();
 
-    let mut size_map: std::collections::HashMap<u64, Vec<PathBuf>> = std::collections::HashMap::new();
-    let mut entries: Vec<PathBuf> = Vec::new();
-    let mut ignored_duplicates = 0;
-
-    for result in walk_builder
-        .filter_entry(move |entry| {
-            if let Some(name) = entry.file_name().to_str() {
-                !exclude_list
-                    .iter()
-                    .any(|ex| name == ex || entry.path().to_string_lossy().contains(ex))
-            } else {
-                true
-            }
-        })
-        .build()
-    {
-        match result {
-            Ok(entry) => {
-                if entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
-                    if let Ok(metadata) = entry.metadata() {
-                        let size = metadata.len();
-                        size_map.entry(size).or_default().push(entry.path().to_path_buf());
+    walk_builder.build_parallel().run(|| {
+        let tx = tx.clone();
+        let exclude_list = exclude_list_clone.clone();
+        Box::new(move |result| {
+            match result {
+                Ok(entry) => {
+                    if let Some(name) = entry.file_name().to_str() {
+                        if exclude_list.iter().any(|ex| name == ex || entry.path().to_string_lossy().contains(ex)) {
+                            return ignore::WalkState::Continue;
+                        }
+                    }
+                    if entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
+                        if let Ok(metadata) = entry.metadata() {
+                            let _ = tx.send((metadata.len(), entry.path().to_path_buf()));
+                        }
                     }
                 }
+                Err(err) => log::warn!("Skipping entry: {}", err),
             }
-            Err(err) => log::warn!("Skipping entry: {}", err),
-        }
+            ignore::WalkState::Continue
+        })
+    });
+
+    drop(tx); // Close original tx so rx can finish
+
+    let mut size_map: std::collections::HashMap<u64, Vec<PathBuf>> = std::collections::HashMap::new();
+    for (size, path) in rx {
+        size_map.entry(size).or_default().push(path);
     }
 
     // Lazy deduplication: only hash files with the same size
-    for (_size, paths) in size_map {
-        if paths.len() == 1 {
-            entries.push(paths[0].clone());
-        } else {
-            let mut seen_hashes = std::collections::HashSet::new();
-            for path in paths {
-                if let Ok(content) = std::fs::read(&path) {
-                    let hash = xxhash_rust::xxh3::xxh3_64(&content);
-                    if seen_hashes.insert(hash) {
-                        entries.push(path);
+    let (entries, ignored_duplicates): (Vec<Vec<PathBuf>>, Vec<usize>) = size_map
+        .into_par_iter()
+        .map(|(_size, paths)| {
+            let mut local_entries = Vec::new();
+            let mut local_ignored = 0;
+            if paths.len() == 1 {
+                local_entries.push(paths[0].clone());
+            } else {
+                let mut seen_hashes = std::collections::HashSet::new();
+                for path in paths {
+                    if let Ok(content) = std::fs::read(&path) {
+                        let hash = xxhash_rust::xxh3::xxh3_64(&content);
+                        if seen_hashes.insert(hash) {
+                            local_entries.push(path);
+                        } else {
+                            local_ignored += 1;
+                        }
                     } else {
-                        ignored_duplicates += 1;
+                        log::warn!("Could not read file for hashing: {:?}", path);
                     }
-                } else {
-                    // If we can't read it, skip it
-                    log::warn!("Could not read file for hashing: {:?}", path);
                 }
             }
-        }
-    }
+            (local_entries, local_ignored)
+        })
+        .unzip();
+
+    let entries: Vec<PathBuf> = entries.into_iter().flatten().collect();
+    let ignored_duplicates: usize = ignored_duplicates.into_iter().sum();
 
     let results: BTreeMap<String, FileStats> = entries
         .into_par_iter()
         .filter_map(|path| {
-            let ext = path.extension()?.to_str()?;
-            let (_, rules) = get_language_info(ext)?;
+            let filename = path.file_name()?.to_str()?;
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let (_, rules) = get_language_info(filename, ext)?;
             match analyze_file(&path, &rules) {
                 Ok(stats) => Some((rules.name.to_string(), stats)),
                 Err(err) => {

@@ -23,6 +23,8 @@ struct TokeiLanguage {
     #[serde(default)]
     extensions: Vec<String>,
     #[serde(default)]
+    filenames: Vec<String>,
+    #[serde(default)]
     important_syntax: Vec<String>,
 }
 
@@ -91,14 +93,32 @@ fn main() {
     }
 
     // Generate get_language function
-    writeln!(f, "pub fn get_language_info(ext: &str) -> Option<(LanguageType, LanguageRules)> {{").unwrap();
-    writeln!(f, "    match ext {{").unwrap();
+    writeln!(f, "pub fn get_language_info(filename: &str, ext: &str) -> Option<(LanguageType, LanguageRules)> {{").unwrap();
+    writeln!(f, "    // First check exact filename").unwrap();
+    writeln!(f, "    match filename.to_lowercase().as_str() {{").unwrap();
+
+    let mut name_map: BTreeMap<String, String> = BTreeMap::new();
+    for (lang_key, lang) in &config.languages {
+        let ident = escape_ident(lang_key);
+        for name in &lang.filenames {
+            name_map.insert(name.to_lowercase(), ident.clone());
+        }
+    }
+
+    for (name, ident) in name_map {
+        writeln!(f, "        r#\"{}\"# => return Some((LanguageType::{}, RULES_{})),", name, ident, ident).unwrap();
+    }
+    writeln!(f, "        _ => {{}}").unwrap();
+    writeln!(f, "    }}").unwrap();
+
+    writeln!(f, "    // Then check extension").unwrap();
+    writeln!(f, "    match ext.to_lowercase().as_str() {{").unwrap();
     
     let mut ext_map: BTreeMap<String, String> = BTreeMap::new();
     for (lang_key, lang) in &config.languages {
         let ident = escape_ident(lang_key);
         for ext in &lang.extensions {
-            ext_map.insert(ext.to_string(), ident.clone());
+            ext_map.insert(ext.to_lowercase(), ident.clone());
         }
     }
 
