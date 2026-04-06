@@ -31,6 +31,10 @@ struct Args {
     /// Show detailed analytics (inline/block/doc comments, load breakdown)
     #[arg(long)]
     detailed: bool,
+
+    /// Follow symbolic links
+    #[arg(long)]
+    follow_links: bool,
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,9 +70,14 @@ fn main() {
     log::info!("Starting scan...");
 
     let mut walk_builder = WalkBuilder::new(&args.path);
+    walk_builder.follow_links(args.follow_links);
     let exclude_list = args.exclude.clone();
 
-    let entries: Vec<PathBuf> = walk_builder
+    let mut size_map: std::collections::HashMap<u64, Vec<PathBuf>> = std::collections::HashMap::new();
+    let mut entries: Vec<PathBuf> = Vec::new();
+    let mut ignored_duplicates = 0;
+
+    for result in walk_builder
         .filter_entry(move |entry| {
             if let Some(name) = entry.file_name().to_str() {
                 !exclude_list
@@ -79,20 +88,41 @@ fn main() {
             }
         })
         .build()
-        .filter_map(|res| match res {
+    {
+        match result {
             Ok(entry) => {
                 if entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
-                    Some(entry.path().to_path_buf())
-                } else {
-                    None
+                    if let Ok(metadata) = entry.metadata() {
+                        let size = metadata.len();
+                        size_map.entry(size).or_default().push(entry.path().to_path_buf());
+                    }
                 }
             }
-            Err(err) => {
-                log::warn!("Skipping entry: {}", err);
-                None
+            Err(err) => log::warn!("Skipping entry: {}", err),
+        }
+    }
+
+    // Lazy deduplication: only hash files with the same size
+    for (_size, paths) in size_map {
+        if paths.len() == 1 {
+            entries.push(paths[0].clone());
+        } else {
+            let mut seen_hashes = std::collections::HashSet::new();
+            for path in paths {
+                if let Ok(content) = std::fs::read(&path) {
+                    let hash = xxhash_rust::xxh3::xxh3_64(&content);
+                    if seen_hashes.insert(hash) {
+                        entries.push(path);
+                    } else {
+                        ignored_duplicates += 1;
+                    }
+                } else {
+                    // If we can't read it, skip it
+                    log::warn!("Could not read file for hashing: {:?}", path);
+                }
             }
-        })
-        .collect();
+        }
+    }
 
     let results: BTreeMap<String, FileStats> = entries
         .into_par_iter()
@@ -126,7 +156,7 @@ fn main() {
 
     match args.format {
         OutputFormat::Table => {
-            render_metrics(&results, duration);
+            render_metrics(&results, duration, ignored_duplicates);
             render_table(&results, args.sort, args.detailed);
         }
         OutputFormat::Md => {
@@ -381,7 +411,7 @@ fn render_csv(results: &BTreeMap<String, FileStats>, detailed: bool) {
     }
 }
 
-fn render_metrics(results: &BTreeMap<String, FileStats>, duration: std::time::Duration) {
+fn render_metrics(results: &BTreeMap<String, FileStats>, duration: std::time::Duration, ignored_duplicates: usize) {
     let mut total_files = 0;
     let mut total_lines = 0;
     for stats in results.values() {
@@ -402,7 +432,8 @@ fn render_metrics(results: &BTreeMap<String, FileStats>, duration: std::time::Du
     };
 
     println!("\nPerformance Metrics:");
-    println!("  Time elapsed:  {:.3?}", duration);
-    println!("  Files/sec:     {:.2}", files_per_sec);
-    println!("  Lines/sec:     {:.2}", lines_per_sec);
+    println!("  Time elapsed:   {:.3?}", duration);
+    println!("  Files ignored:  {} (duplicates)", ignored_duplicates);
+    println!("  Files/sec:      {:.2}", files_per_sec);
+    println!("  Lines/sec:      {:.2}", lines_per_sec);
 }
