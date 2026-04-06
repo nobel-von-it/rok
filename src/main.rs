@@ -16,9 +16,9 @@ struct Args {
     #[arg(default_value = ".")]
     path: PathBuf,
 
-    /// Output results in JSON format
-    #[arg(long)]
-    json: bool,
+    /// Output format
+    #[arg(long, short, value_enum, default_value_t = OutputFormat::Table)]
+    format: OutputFormat,
 
     /// Comma-separated list of directories/files to exclude
     #[arg(long, value_delimiter = ',')]
@@ -31,6 +31,15 @@ struct Args {
     /// Path to a custom languages.json file
     #[arg(long)]
     languages: Option<PathBuf>,
+}
+
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+enum OutputFormat {
+    Table,
+    Md,
+    Json,
+    Yaml,
+    Csv,
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,13 +120,27 @@ fn main() {
     let duration = start_time.elapsed();
     log::info!("Scan completed in {:?}", duration);
 
-    if args.json {
-        if let Ok(json) = serde_json::to_string_pretty(&results) {
-            println!("{}", json);
+    match args.format {
+        OutputFormat::Table => {
+            render_metrics(&results, duration);
+            render_table(&results, args.sort);
         }
-    } else {
-        render_metrics(&results, duration);
-        render_table(&results, args.sort);
+        OutputFormat::Md => {
+            render_markdown(&results, args.sort);
+        }
+        OutputFormat::Json => {
+            if let Ok(json) = serde_json::to_string_pretty(&results) {
+                println!("{}", json);
+            }
+        }
+        OutputFormat::Yaml => {
+            if let Ok(yaml) = serde_yaml::to_string(&results) {
+                println!("{}", yaml);
+            }
+        }
+        OutputFormat::Csv => {
+            render_csv(&results);
+        }
     }
 }
 
@@ -125,8 +148,21 @@ fn calculate_density(stats: &FileStats) -> f64 {
     if stats.code == 0 {
         return 0.0;
     }
-    // Density = (Code - LowLoad) / Code
     (stats.code as f64 - stats.low_load as f64) / stats.code as f64 * 100.0
+}
+
+fn get_sorted_rows(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) -> Vec<(String, FileStats)> {
+    let mut rows: Vec<(String, FileStats)> = results.iter().map(|(k, v)| (k.clone(), *v)).collect();
+    rows.sort_by(|(a_name, a_stats), (b_name, b_stats)| match sort_col {
+        SortColumn::Language => a_name.cmp(b_name),
+        SortColumn::Files => b_stats.files.cmp(&a_stats.files),
+        SortColumn::Total => b_stats.total.cmp(&a_stats.total),
+        SortColumn::Code => b_stats.code.cmp(&a_stats.code),
+        SortColumn::Comments => b_stats.comment.cmp(&a_stats.comment),
+        SortColumn::Blanks => b_stats.blank.cmp(&a_stats.blank),
+        SortColumn::Density => calculate_density(b_stats).partial_cmp(&calculate_density(a_stats)).unwrap(),
+    });
+    rows
 }
 
 fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) {
@@ -142,19 +178,7 @@ fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) {
         Cell::new("Density %").fg(Color::Magenta),
     ]);
 
-    let mut rows: Vec<(String, FileStats)> = results.iter().map(|(k, v)| (k.clone(), *v)).collect();
-
-    // Sort rows
-    rows.sort_by(|(a_name, a_stats), (b_name, b_stats)| match sort_col {
-        SortColumn::Language => a_name.cmp(b_name),
-        SortColumn::Files => b_stats.files.cmp(&a_stats.files),
-        SortColumn::Total => b_stats.total.cmp(&a_stats.total),
-        SortColumn::Code => b_stats.code.cmp(&a_stats.code),
-        SortColumn::Comments => b_stats.comment.cmp(&a_stats.comment),
-        SortColumn::Blanks => b_stats.blank.cmp(&a_stats.blank),
-        SortColumn::Density => calculate_density(b_stats).partial_cmp(&calculate_density(a_stats)).unwrap(),
-    });
-
+    let rows = get_sorted_rows(results, sort_col);
     let mut total_stats = FileStats::default();
 
     for (lang, stats) in rows {
@@ -170,7 +194,6 @@ fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) {
         ]);
     }
 
-    // Add footer
     table.add_row(vec![
         Cell::new("Total").fg(Color::Yellow),
         Cell::new(total_stats.files.to_string()).fg(Color::Yellow),
@@ -182,6 +205,41 @@ fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) {
     ]);
 
     println!("{}", table);
+}
+
+fn render_markdown(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) {
+    println!("| Language | Files | Lines | Code | Comments | Blank | Density % |");
+    println!("| --- | --- | --- | --- | --- | --- | --- |");
+
+    let rows = get_sorted_rows(results, sort_col);
+    let mut total_stats = FileStats::default();
+
+    for (lang, stats) in rows {
+        total_stats.add(&stats);
+        println!("| {} | {} | {} | {} | {} | {} | {:.1}% |",
+            lang, stats.files, stats.total, stats.code, stats.comment, stats.blank, calculate_density(&stats));
+    }
+
+    println!("| **Total** | **{}** | **{}** | **{}** | **{}** | **{}** | **{:.1}%** |",
+        total_stats.files, total_stats.total, total_stats.code, total_stats.comment, total_stats.blank, calculate_density(&total_stats));
+}
+
+fn render_csv(results: &BTreeMap<String, FileStats>) {
+    let mut writer = csv::Writer::from_writer(std::io::stdout());
+    let _ = writer.write_record(&["Language", "Files", "Lines", "Code", "Comments", "Blank", "Density %"]);
+    
+    for (lang, stats) in results {
+        let _ = writer.write_record(&[
+            lang,
+            &stats.files.to_string(),
+            &stats.total.to_string(),
+            &stats.code.to_string(),
+            &stats.comment.to_string(),
+            &stats.blank.to_string(),
+            &format!("{:.1}", calculate_density(stats)),
+        ]);
+    }
+    let _ = writer.flush();
 }
 
 fn render_metrics(results: &BTreeMap<String, FileStats>, duration: std::time::Duration) {
