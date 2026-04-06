@@ -3,60 +3,80 @@
     "name": "Rust",
     "extensions": ["rs"],
     "line_comment": "//",
-    "multi_line": ["/*", "*/"]
+    "multi_line": ["/*", "*/"],
+    "import_keywords": ["use", "mod", "extern crate"],
+    "control_keywords": ["if", "else", "match", "for", "while", "loop", "return", "break", "continue"]
   },
   {
     "name": "Python",
     "extensions": ["py"],
     "line_comment": "#",
-    "multi_line": ["\"\"\"", "\"\"\""]
+    "multi_line": ["\"\"\"", "\"\"\""],
+    "import_keywords": ["import", "from"],
+    "control_keywords": ["if", "elif", "else", "for", "while", "match", "case", "return", "yield", "try", "except", "finally", "with"]
   },
   {
     "name": "JavaScript",
     "extensions": ["js", "jsx"],
     "line_comment": "//",
-    "multi_line": ["/*", "*/"]
+    "multi_line": ["/*", "*/"],
+    "import_keywords": ["import", "require", "export"],
+    "control_keywords": ["if", "else", "for", "while", "do", "switch", "case", "return", "break", "continue", "try", "catch", "finally", "throw", "async", "await"]
   },
   {
     "name": "TypeScript",
     "extensions": ["ts", "tsx"],
     "line_comment": "//",
-    "multi_line": ["/*", "*/"]
+    "multi_line": ["/*", "*/"],
+    "import_keywords": ["import", "require", "export", "type", "interface", "declare", "namespace", "module"],
+    "control_keywords": ["if", "else", "for", "while", "do", "switch", "case", "return", "break", "continue", "try", "catch", "finally", "throw", "async", "await"]
   },
   {
     "name": "Haskell",
     "extensions": ["hs"],
     "line_comment": "--",
-    "multi_line": ["{-", "-}"]
+    "multi_line": ["{-", "-}"],
+    "import_keywords": ["import", "module"],
+    "control_keywords": ["if", "then", "else", "case", "of", "do", "let", "in", "where"]
   },
   {
     "name": "SQL",
     "extensions": ["sql"],
     "line_comment": "--",
-    "multi_line": ["/*", "*/"]
+    "multi_line": ["/*", "*/"],
+    "import_keywords": [],
+    "control_keywords": ["if", "else", "begin", "end", "case", "when", "then", "return"]
   },
   {
     "name": "C++",
     "extensions": ["cpp", "hpp", "cxx", "cc"],
     "line_comment": "//",
-    "multi_line": ["/*", "*/"]
+    "multi_line": ["/*", "*/"],
+    "import_keywords": ["#include", "using", "import", "export", "module"],
+    "control_keywords": ["if", "else", "for", "while", "do", "switch", "case", "return", "break", "continue", "try", "catch", "throw", "co_await", "co_return", "co_yield"]
   },
   {
     "name": "HTML",
     "extensions": ["html", "htm"],
     "line_comment": "",
-    "multi_line": ["<!--", "-->"]
+    "multi_line": ["<!--", "-->"],
+    "import_keywords": ["<script", "<link"],
+    "control_keywords": []
   },
   {
     "name": "CSS",
     "extensions": ["css"],
     "line_comment": "",
-    "multi_line": ["/*", "*/"]
+    "multi_line": ["/*", "*/"],
+    "import_keywords": ["@import", "@font-face"],
+    "control_keywords": ["@media", "@keyframes"]
   },
   {
     "name": "Markdown",
     "extensions": ["md"],
     "line_comment": "",
-    "multi_line": null
+    "multi_line": null,
+    "import_keywords": [],
+    "control_keywords": []
   }
 ]

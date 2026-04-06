@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::path::{Path};
+use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Language {
@@ -9,6 +9,10 @@ pub struct Language {
     pub extensions: Vec<String>,
     pub line_comment: String,
     pub multi_line: Option<(String, String)>,
+    #[serde(default)]
+    pub import_keywords: Vec<String>,
+    #[serde(default)]
+    pub control_keywords: Vec<String>,
 }
 
 #[derive(Debug, Default, Clone, Copy, Serialize)]
@@ -18,6 +22,9 @@ pub struct FileStats {
     pub code: usize,
     pub comment: usize,
     pub blank: usize,
+    pub low_load: usize,
+    pub medium_load: usize,
+    pub high_load: usize,
 }
 
 impl FileStats {
@@ -27,12 +34,18 @@ impl FileStats {
         self.code += other.code;
         self.comment += other.comment;
         self.blank += other.blank;
+        self.low_load += other.low_load;
+        self.medium_load += other.medium_load;
+        self.high_load += other.high_load;
     }
 }
 
 pub fn detect_language(path: &Path, languages: &[Language]) -> Option<Language> {
     let ext = path.extension()?.to_str()?;
-    languages.iter().find(|lang| lang.extensions.iter().any(|e| e == ext)).cloned()
+    languages
+        .iter()
+        .find(|lang| lang.extensions.iter().any(|e| e == ext))
+        .cloned()
 }
 
 pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::Error> {
@@ -65,12 +78,14 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
             continue;
         }
 
-        let mut has_code = false;
-        let mut has_comment = false;
+        let mut current_pos = 0;
         let mut in_string = false;
         let mut string_quote = '"';
         let mut is_escaped = false;
-        let mut current_pos = 0;
+        let mut has_code = false;
+        let mut has_comment = false;
+        let mut code_content = String::new();
+
         let line_chars: Vec<char> = line.chars().collect();
 
         while current_pos < line_chars.len() {
@@ -99,7 +114,6 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
                 has_code = true;
                 current_pos += 1;
             } else {
-                // Check if it's a string start
                 if c == '"' || c == '\'' {
                     in_string = true;
                     string_quote = c;
@@ -108,13 +122,11 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
                     continue;
                 }
 
-                // Check for single line comment
                 if !lang.line_comment.is_empty() && slice.trim_start().starts_with(&lang.line_comment) {
                     has_comment = true;
-                    break; // Rest of line is comment
+                    break;
                 }
 
-                // Check for multi-line start
                 if let Some((ref start, _)) = lang.multi_line {
                     if slice.starts_with(start) {
                         in_multiline = true;
@@ -124,9 +136,11 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
                     }
                 }
 
-                // If not in anything, it's code
                 if !c.is_whitespace() {
                     has_code = true;
+                    code_content.push(c);
+                } else {
+                    code_content.push(' ');
                 }
                 current_pos += 1;
             }
@@ -134,6 +148,45 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
 
         if has_code {
             stats.code += 1;
+            
+            // Categorize line density
+            let code_only = code_content.trim();
+            if code_only.chars().all(|c| c.is_whitespace() || "{}[]( )".contains(c)) {
+                stats.low_load += 1;
+            } else {
+                let mut is_high = false;
+                // Arithmetic operators
+                if code_only.chars().any(|c| "+-*/=><!&|".contains(c)) {
+                    is_high = true;
+                }
+                // Control keywords
+                if !is_high {
+                    for kw in &lang.control_keywords {
+                        if contains_keyword(code_only, kw) {
+                            is_high = true;
+                            break;
+                        }
+                    }
+                }
+
+                if is_high {
+                    stats.high_load += 1;
+                } else {
+                    // Check for medium (imports)
+                    let mut is_medium = false;
+                    for kw in &lang.import_keywords {
+                        if contains_keyword(code_only, kw) {
+                            is_medium = true;
+                            break;
+                        }
+                    }
+
+                    if is_medium {
+                        stats.medium_load += 1;
+                    }
+                    // Otherwise it's "Normal" (not tracked specifically, but implied)
+                }
+            }
         } else if has_comment {
             stats.comment += 1;
         } else {
@@ -142,6 +195,22 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
     }
 
     Ok(stats)
+}
+
+fn contains_keyword(line: &str, kw: &str) -> bool {
+    let line = line.to_lowercase();
+    let kw = kw.to_lowercase();
+    
+    if let Some(pos) = line.find(&kw) {
+        // Basic boundary check
+        let before = if pos > 0 { line.chars().nth(pos - 1).unwrap() } else { ' ' };
+        let after = if pos + kw.len() < line.len() { line.chars().nth(pos + kw.len()).unwrap() } else { ' ' };
+
+        if !before.is_alphanumeric() && !after.is_alphanumeric() {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn load_languages(external_path: Option<&Path>) -> Vec<Language> {

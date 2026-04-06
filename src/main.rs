@@ -41,6 +41,7 @@ enum SortColumn {
     Code,
     Comments,
     Blanks,
+    Density,
 }
 
 fn main() {
@@ -120,6 +121,14 @@ fn main() {
     }
 }
 
+fn calculate_density(stats: &FileStats) -> f64 {
+    if stats.code == 0 {
+        return 0.0;
+    }
+    // Density = (Code - LowLoad) / Code
+    (stats.code as f64 - stats.low_load as f64) / stats.code as f64 * 100.0
+}
+
 fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) {
     let mut table = Table::new();
     table.load_preset(UTF8_FULL);
@@ -130,6 +139,7 @@ fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) {
         Cell::new("Code").fg(Color::Green),
         Cell::new("Comments").fg(Color::Green),
         Cell::new("Blank").fg(Color::Green),
+        Cell::new("Density %").fg(Color::Magenta),
     ]);
 
     let mut rows: Vec<(String, FileStats)> = results.iter().map(|(k, v)| (k.clone(), *v)).collect();
@@ -142,6 +152,7 @@ fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) {
         SortColumn::Code => b_stats.code.cmp(&a_stats.code),
         SortColumn::Comments => b_stats.comment.cmp(&a_stats.comment),
         SortColumn::Blanks => b_stats.blank.cmp(&a_stats.blank),
+        SortColumn::Density => calculate_density(b_stats).partial_cmp(&calculate_density(a_stats)).unwrap(),
     });
 
     let mut total_stats = FileStats::default();
@@ -155,6 +166,7 @@ fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) {
             Cell::new(stats.code.to_string()),
             Cell::new(stats.comment.to_string()),
             Cell::new(stats.blank.to_string()),
+            Cell::new(format!("{:.1}%", calculate_density(&stats))),
         ]);
     }
 
@@ -166,6 +178,7 @@ fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) {
         Cell::new(total_stats.code.to_string()).fg(Color::Yellow),
         Cell::new(total_stats.comment.to_string()).fg(Color::Yellow),
         Cell::new(total_stats.blank.to_string()).fg(Color::Yellow),
+        Cell::new(format!("{:.1}%", calculate_density(&total_stats))).fg(Color::Yellow),
     ]);
 
     println!("{}", table);
