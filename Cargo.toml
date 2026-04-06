@@ -3,10 +3,24 @@ name = "rok"
 version = "0.1.0"
 edition = "2024"
 build = "build.rs"
+description = "A blazingly fast code counter and statistics tool written in Rust"
+license = "MIT"
+repository = "https://github.com/nobel-von-it/rok"
+homepage = "https://github.com/nobel-von-it/rok"
+keywords = ["cli", "code-counter", "statistics", "performance"]
+categories = ["development-tools"]
 
 [dependencies]
 # Trimming clap features to keep binary small
-clap = { version = "4.6.0", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions", "color"] }
+clap = { version = "4.6.0", default-features = false, features = [
+    "derive",
+    "std",
+    "help",
+    "usage",
+    "error-context",
+    "suggestions",
+    "color",
+] }
 ignore = "0.4.25"
 rayon = "1.11.0"
 comfy-table = "7.2.2"
@@ -33,3 +47,9 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+opt-level = 3
+lto = true
