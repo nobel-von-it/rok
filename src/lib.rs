@@ -13,9 +13,11 @@ pub struct Language {
     pub import_keywords: Vec<String>,
     #[serde(default)]
     pub control_keywords: Vec<String>,
+    #[serde(default)]
+    pub doc_prefixes: Vec<String>,
 }
 
-#[derive(Debug, Default, Clone, Copy, Serialize)]
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
 pub struct FileStats {
     pub files: usize,
     pub total: usize,
@@ -25,6 +27,9 @@ pub struct FileStats {
     pub low_load: usize,
     pub medium_load: usize,
     pub high_load: usize,
+    pub inline_comments: usize,
+    pub block_comments: usize,
+    pub doc_comments: usize,
 }
 
 impl FileStats {
@@ -37,6 +42,9 @@ impl FileStats {
         self.low_load += other.low_load;
         self.medium_load += other.medium_load;
         self.high_load += other.high_load;
+        self.inline_comments += other.inline_comments;
+        self.block_comments += other.block_comments;
+        self.doc_comments += other.doc_comments;
     }
 }
 
@@ -56,6 +64,7 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
     let mut stats = FileStats::default();
     stats.files = 1;
     let mut in_multiline = false;
+    let mut in_doc_block = false;
 
     for line in reader.lines() {
         let line = match line {
@@ -71,6 +80,11 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
 
         if trimmed.is_empty() {
             if in_multiline {
+                if in_doc_block {
+                    stats.doc_comments += 1;
+                } else {
+                    stats.block_comments += 1;
+                }
                 stats.comment += 1;
             } else {
                 stats.blank += 1;
@@ -84,6 +98,7 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
         let mut is_escaped = false;
         let mut has_code = false;
         let mut has_comment = false;
+        let mut is_doc_comment = false;
         let mut code_content = String::new();
 
         let line_chars: Vec<char> = line.chars().collect();
@@ -96,6 +111,7 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
                 if let Some((_, ref end)) = lang.multi_line {
                     if slice.starts_with(end) {
                         in_multiline = false;
+                        in_doc_block = false;
                         has_comment = true;
                         current_pos += end.chars().count();
                         continue;
@@ -122,14 +138,23 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
                     continue;
                 }
 
+                // Check for single line comment start
                 if !lang.line_comment.is_empty() && slice.trim_start().starts_with(&lang.line_comment) {
                     has_comment = true;
+                    let trimmed_slice = slice.trim_start();
+                    if lang.doc_prefixes.iter().any(|p| trimmed_slice.starts_with(p)) {
+                        is_doc_comment = true;
+                    }
                     break;
                 }
 
+                // Check for multi-line start
                 if let Some((ref start, _)) = lang.multi_line {
                     if slice.starts_with(start) {
                         in_multiline = true;
+                        if lang.doc_prefixes.iter().any(|p| slice.starts_with(p)) {
+                            in_doc_block = true;
+                        }
                         has_comment = true;
                         current_pos += start.chars().count();
                         continue;
@@ -148,18 +173,20 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
 
         if has_code {
             stats.code += 1;
+            if has_comment {
+                stats.inline_comments += 1;
+                stats.comment += 1;
+            }
             
-            // Categorize line density
+            // Categorize load
             let code_only = code_content.trim();
             if code_only.chars().all(|c| c.is_whitespace() || "{}[]( )".contains(c)) {
                 stats.low_load += 1;
             } else {
                 let mut is_high = false;
-                // Arithmetic operators
                 if code_only.chars().any(|c| "+-*/=><!&|".contains(c)) {
                     is_high = true;
                 }
-                // Control keywords
                 if !is_high {
                     for kw in &lang.control_keywords {
                         if contains_keyword(code_only, kw) {
@@ -172,7 +199,6 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
                 if is_high {
                     stats.high_load += 1;
                 } else {
-                    // Check for medium (imports)
                     let mut is_medium = false;
                     for kw in &lang.import_keywords {
                         if contains_keyword(code_only, kw) {
@@ -180,15 +206,24 @@ pub fn analyze_file(path: &Path, lang: &Language) -> Result<FileStats, std::io::
                             break;
                         }
                     }
-
                     if is_medium {
                         stats.medium_load += 1;
                     }
-                    // Otherwise it's "Normal" (not tracked specifically, but implied)
                 }
             }
         } else if has_comment {
             stats.comment += 1;
+            if in_multiline || in_doc_block {
+                 if in_doc_block {
+                    stats.doc_comments += 1;
+                 } else {
+                    stats.block_comments += 1;
+                 }
+            } else {
+                if is_doc_comment {
+                    stats.doc_comments += 1;
+                }
+            }
         } else {
             stats.blank += 1;
         }
@@ -202,7 +237,6 @@ fn contains_keyword(line: &str, kw: &str) -> bool {
     let kw = kw.to_lowercase();
     
     if let Some(pos) = line.find(&kw) {
-        // Basic boundary check
         let before = if pos > 0 { line.chars().nth(pos - 1).unwrap() } else { ' ' };
         let after = if pos + kw.len() < line.len() { line.chars().nth(pos + kw.len()).unwrap() } else { ' ' };
 

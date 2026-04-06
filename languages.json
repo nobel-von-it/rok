@@ -5,7 +5,8 @@
     "line_comment": "//",
     "multi_line": ["/*", "*/"],
     "import_keywords": ["use", "mod", "extern crate"],
-    "control_keywords": ["if", "else", "match", "for", "while", "loop", "return", "break", "continue"]
+    "control_keywords": ["if", "else", "match", "for", "while", "loop", "return", "break", "continue"],
+    "doc_prefixes": ["///", "//!"]
   },
   {
     "name": "Python",
@@ -13,7 +14,8 @@
     "line_comment": "#",
     "multi_line": ["\"\"\"", "\"\"\""],
     "import_keywords": ["import", "from"],
-    "control_keywords": ["if", "elif", "else", "for", "while", "match", "case", "return", "yield", "try", "except", "finally", "with"]
+    "control_keywords": ["if", "elif", "else", "for", "while", "match", "case", "return", "yield", "try", "except", "finally", "with"],
+    "doc_prefixes": []
   },
   {
     "name": "JavaScript",
@@ -21,7 +23,8 @@
     "line_comment": "//",
     "multi_line": ["/*", "*/"],
     "import_keywords": ["import", "require", "export"],
-    "control_keywords": ["if", "else", "for", "while", "do", "switch", "case", "return", "break", "continue", "try", "catch", "finally", "throw", "async", "await"]
+    "control_keywords": ["if", "else", "for", "while", "do", "switch", "case", "return", "break", "continue", "try", "catch", "finally", "throw", "async", "await"],
+    "doc_prefixes": ["/**"]
   },
   {
     "name": "TypeScript",
@@ -29,7 +32,8 @@
     "line_comment": "//",
     "multi_line": ["/*", "*/"],
     "import_keywords": ["import", "require", "export", "type", "interface", "declare", "namespace", "module"],
-    "control_keywords": ["if", "else", "for", "while", "do", "switch", "case", "return", "break", "continue", "try", "catch", "finally", "throw", "async", "await"]
+    "control_keywords": ["if", "else", "for", "while", "do", "switch", "case", "return", "break", "continue", "try", "catch", "finally", "throw", "async", "await"],
+    "doc_prefixes": ["/**"]
   },
   {
     "name": "Haskell",
@@ -37,7 +41,8 @@
     "line_comment": "--",
     "multi_line": ["{-", "-}"],
     "import_keywords": ["import", "module"],
-    "control_keywords": ["if", "then", "else", "case", "of", "do", "let", "in", "where"]
+    "control_keywords": ["if", "then", "else", "case", "of", "do", "let", "in", "where"],
+    "doc_prefixes": []
   },
   {
     "name": "SQL",
@@ -45,7 +50,8 @@
     "line_comment": "--",
     "multi_line": ["/*", "*/"],
     "import_keywords": [],
-    "control_keywords": ["if", "else", "begin", "end", "case", "when", "then", "return"]
+    "control_keywords": ["if", "else", "begin", "end", "case", "when", "then", "return"],
+    "doc_prefixes": []
   },
   {
     "name": "C++",
@@ -53,7 +59,8 @@
     "line_comment": "//",
     "multi_line": ["/*", "*/"],
     "import_keywords": ["#include", "using", "import", "export", "module"],
-    "control_keywords": ["if", "else", "for", "while", "do", "switch", "case", "return", "break", "continue", "try", "catch", "throw", "co_await", "co_return", "co_yield"]
+    "control_keywords": ["if", "else", "for", "while", "do", "switch", "case", "return", "break", "continue", "try", "catch", "throw", "co_await", "co_return", "co_yield"],
+    "doc_prefixes": ["///", "/**"]
   },
   {
     "name": "HTML",
@@ -61,7 +68,8 @@
     "line_comment": "",
     "multi_line": ["<!--", "-->"],
     "import_keywords": ["<script", "<link"],
-    "control_keywords": []
+    "control_keywords": [],
+    "doc_prefixes": []
   },
   {
     "name": "CSS",
@@ -69,7 +77,8 @@
     "line_comment": "",
     "multi_line": ["/*", "*/"],
     "import_keywords": ["@import", "@font-face"],
-    "control_keywords": ["@media", "@keyframes"]
+    "control_keywords": ["@media", "@keyframes"],
+    "doc_prefixes": []
   },
   {
     "name": "Markdown",
@@ -77,6 +86,7 @@
     "line_comment": "",
     "multi_line": null,
     "import_keywords": [],
-    "control_keywords": []
+    "control_keywords": [],
+    "doc_prefixes": []
   }
 ]
