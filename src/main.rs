@@ -28,13 +28,17 @@ struct Args {
     #[arg(long, value_enum, default_value_t = SortColumn::Code)]
     sort: SortColumn,
 
-    /// Show detailed analytics (inline/block/doc comments, load breakdown)
+    /// Show detailed analytics (Pure Code, Mixed, Density)
     #[arg(long)]
     detailed: bool,
 
     /// Follow symbolic links
     #[arg(long)]
     follow_links: bool,
+
+    /// Use human-readable numbers (e.g. 1.2M, 19.3K)
+    #[arg(long, short = 'H')]
+    human: bool,
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,11 +57,9 @@ enum SortColumn {
     Total,
     Code,
     Comments,
+    Mixed,
     Blanks,
     Density,
-    Inline,
-    Block,
-    Doc,
     Low,
     High,
 }
@@ -157,7 +159,7 @@ fn main() {
     match args.format {
         OutputFormat::Table => {
             render_metrics(&results, duration, ignored_duplicates);
-            render_table(&results, args.sort, args.detailed);
+            render_table(&results, args.sort, args.detailed, args.human);
         }
         OutputFormat::Md => {
             render_markdown(&results, args.sort, args.detailed);
@@ -174,11 +176,25 @@ fn main() {
     }
 }
 
+fn format_human(num: usize, human: bool) -> String {
+    if !human {
+        return num.to_string();
+    }
+    if num >= 1_000_000 {
+        format!("{:.1}M", num as f64 / 1_000_000.0)
+    } else if num >= 1_000 {
+        format!("{:.1}K", num as f64 / 1_000.0)
+    } else {
+        num.to_string()
+    }
+}
+
 fn calculate_density(stats: &FileStats) -> f64 {
-    if stats.code == 0 {
+    let logic_lines = stats.pure_code + stats.mixed;
+    if logic_lines == 0 {
         return 0.0;
     }
-    (stats.code as f64 - stats.low_load as f64) / stats.code as f64 * 100.0
+    (logic_lines as f64 - stats.low_load as f64) / logic_lines as f64 * 100.0
 }
 
 fn get_sorted_rows(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) -> Vec<(String, FileStats)> {
@@ -187,20 +203,18 @@ fn get_sorted_rows(results: &BTreeMap<String, FileStats>, sort_col: SortColumn) 
         SortColumn::Language => a_name.cmp(b_name),
         SortColumn::Files => b_stats.files.cmp(&a_stats.files),
         SortColumn::Total => b_stats.total.cmp(&a_stats.total),
-        SortColumn::Code => b_stats.code.cmp(&a_stats.code),
-        SortColumn::Comments => b_stats.comment.cmp(&a_stats.comment),
+        SortColumn::Code => (b_stats.pure_code + b_stats.mixed).cmp(&(a_stats.pure_code + a_stats.mixed)),
+        SortColumn::Comments => b_stats.pure_comment.cmp(&a_stats.pure_comment),
+        SortColumn::Mixed => b_stats.mixed.cmp(&a_stats.mixed),
         SortColumn::Blanks => b_stats.blank.cmp(&a_stats.blank),
         SortColumn::Density => calculate_density(b_stats).partial_cmp(&calculate_density(a_stats)).unwrap(),
-        SortColumn::Inline => b_stats.inline_comments.cmp(&a_stats.inline_comments),
-        SortColumn::Block => b_stats.block_comments.cmp(&a_stats.block_comments),
-        SortColumn::Doc => b_stats.doc_comments.cmp(&a_stats.doc_comments),
         SortColumn::Low => b_stats.low_load.cmp(&a_stats.low_load),
         SortColumn::High => b_stats.high_load.cmp(&a_stats.high_load),
     });
     rows
 }
 
-fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn, detailed: bool) {
+fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn, detailed: bool, human: bool) {
     let mut table = Table::new();
     table.load_preset(UTF8_FULL);
     
@@ -208,30 +222,21 @@ fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn, det
         Cell::new("Language").fg(Color::Cyan),
         Cell::new("Files").fg(Color::Green),
         Cell::new("Lines").fg(Color::Green),
-        Cell::new("Code").fg(Color::Green),
-        Cell::new("Comments").fg(Color::Green),
     ];
 
     if detailed {
-        header.extend(vec![
-            Cell::new("Inline").fg(Color::Cyan),
-            Cell::new("Block").fg(Color::Cyan),
-            Cell::new("Doc").fg(Color::Cyan),
-        ]);
+        header.push(Cell::new("Code (Pure)").fg(Color::Green));
+        header.push(Cell::new("Mixed").fg(Color::Yellow));
+    } else {
+        header.push(Cell::new("Code").fg(Color::Green));
     }
 
-    header.extend(vec![
-        Cell::new("Blank").fg(Color::Green),
-    ]);
+    header.push(Cell::new("Comments").fg(Color::Green));
+    header.push(Cell::new("Blank").fg(Color::Green));
 
     if detailed {
-        header.extend(vec![
-            Cell::new("Low Load").fg(Color::Blue),
-            Cell::new("High Load").fg(Color::Red),
-        ]);
+        header.push(Cell::new("Density %").fg(Color::Magenta));
     }
-
-    header.push(Cell::new("Density %").fg(Color::Magenta));
     table.set_header(header);
 
     let rows = get_sorted_rows(results, sort_col);
@@ -241,71 +246,62 @@ fn render_table(results: &BTreeMap<String, FileStats>, sort_col: SortColumn, det
         total_stats.add(&stats);
         let mut row = vec![
             Cell::new(lang),
-            Cell::new(stats.files.to_string()),
-            Cell::new(stats.total.to_string()),
-            Cell::new(stats.code.to_string()),
-            Cell::new(stats.comment.to_string()),
+            Cell::new(format_human(stats.files, human)).set_alignment(comfy_table::CellAlignment::Right),
+            Cell::new(format_human(stats.total, human)).set_alignment(comfy_table::CellAlignment::Right),
         ];
+
         if detailed {
-            row.extend(vec![
-                Cell::new(stats.inline_comments.to_string()),
-                Cell::new(stats.block_comments.to_string()),
-                Cell::new(stats.doc_comments.to_string()),
-            ]);
+            row.push(Cell::new(format_human(stats.pure_code, human)).set_alignment(comfy_table::CellAlignment::Right));
+            row.push(Cell::new(format_human(stats.mixed, human)).set_alignment(comfy_table::CellAlignment::Right));
+        } else {
+            row.push(Cell::new(format_human(stats.pure_code + stats.mixed, human)).set_alignment(comfy_table::CellAlignment::Right));
         }
-        row.push(Cell::new(stats.blank.to_string()));
+
+        row.push(Cell::new(format_human(stats.pure_comment, human)).set_alignment(comfy_table::CellAlignment::Right));
+        row.push(Cell::new(format_human(stats.blank, human)).set_alignment(comfy_table::CellAlignment::Right));
+
         if detailed {
-            row.extend(vec![
-                Cell::new(stats.low_load.to_string()),
-                Cell::new(stats.high_load.to_string()),
-            ]);
+            row.push(Cell::new(format!("{:.1}%", calculate_density(&stats))).set_alignment(comfy_table::CellAlignment::Right));
         }
-        row.push(Cell::new(format!("{:.1}%", calculate_density(&stats))));
         table.add_row(row);
     }
 
     let mut footer = vec![
         Cell::new("Total").fg(Color::Yellow),
-        Cell::new(total_stats.files.to_string()).fg(Color::Yellow),
-        Cell::new(total_stats.total.to_string()).fg(Color::Yellow),
-        Cell::new(total_stats.code.to_string()).fg(Color::Yellow),
-        Cell::new(total_stats.comment.to_string()).fg(Color::Yellow),
+        Cell::new(format_human(total_stats.files, human)).fg(Color::Yellow).set_alignment(comfy_table::CellAlignment::Right),
+        Cell::new(format_human(total_stats.total, human)).fg(Color::Yellow).set_alignment(comfy_table::CellAlignment::Right),
     ];
+
     if detailed {
-        footer.extend(vec![
-            Cell::new(total_stats.inline_comments.to_string()).fg(Color::Yellow),
-            Cell::new(total_stats.block_comments.to_string()).fg(Color::Yellow),
-            Cell::new(total_stats.doc_comments.to_string()).fg(Color::Yellow),
-        ]);
+        footer.push(Cell::new(format_human(total_stats.pure_code, human)).fg(Color::Yellow).set_alignment(comfy_table::CellAlignment::Right));
+        footer.push(Cell::new(format_human(total_stats.mixed, human)).fg(Color::Yellow).set_alignment(comfy_table::CellAlignment::Right));
+    } else {
+        footer.push(Cell::new(format_human(total_stats.pure_code + total_stats.mixed, human)).fg(Color::Yellow).set_alignment(comfy_table::CellAlignment::Right));
     }
-    footer.push(Cell::new(total_stats.blank.to_string()).fg(Color::Yellow));
+
+    footer.push(Cell::new(format_human(total_stats.pure_comment, human)).fg(Color::Yellow).set_alignment(comfy_table::CellAlignment::Right));
+    footer.push(Cell::new(format_human(total_stats.blank, human)).fg(Color::Yellow).set_alignment(comfy_table::CellAlignment::Right));
+
     if detailed {
-        footer.extend(vec![
-            Cell::new(total_stats.low_load.to_string()).fg(Color::Yellow),
-            Cell::new(total_stats.high_load.to_string()).fg(Color::Yellow),
-        ]);
+        footer.push(Cell::new(format!("{:.1}%", calculate_density(&total_stats))).fg(Color::Yellow).set_alignment(comfy_table::CellAlignment::Right));
     }
-    footer.push(Cell::new(format!("{:.1}%", calculate_density(&total_stats))).fg(Color::Yellow));
     table.add_row(footer);
 
     println!("{}", table);
 }
 
 fn render_markdown(results: &BTreeMap<String, FileStats>, sort_col: SortColumn, detailed: bool) {
-    let mut header = String::from("| Language | Files | Lines | Code | Comments |");
-    let mut sep = String::from("| --- | --- | --- | --- | --- |");
-    if detailed {
-        header.push_str(" Inline | Block | Doc |");
-        sep.push_str(" --- | --- | --- |");
-    }
-    header.push_str(" Blank |");
-    sep.push_str(" --- |");
-    if detailed {
-        header.push_str(" Low Load | High Load |");
-        sep.push_str(" --- | --- |");
-    }
-    header.push_str(" Density % |");
-    sep.push_str(" --- |");
+    let mut header = if detailed {
+        String::from("| Language | Files | Lines | Code (Pure) | Mixed | Comments | Blank | Density % |")
+    } else {
+        String::from("| Language | Files | Lines | Code | Comments | Blank |")
+    };
+    
+    let mut sep = if detailed {
+        String::from("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    } else {
+        String::from("| --- | --- | --- | --- | --- | --- |")
+    };
 
     println!("{}", header);
     println!("{}", sep);
@@ -315,30 +311,23 @@ fn render_markdown(results: &BTreeMap<String, FileStats>, sort_col: SortColumn, 
 
     for (lang, stats) in rows {
         total_stats.add(&stats);
-        let mut row = format!("| {} | {} | {} | {} | {} |",
-            lang, stats.files, stats.total, stats.code, stats.comment);
-        if detailed {
-            row.push_str(&format!(" {} | {} | {} |", stats.inline_comments, stats.block_comments, stats.doc_comments));
-        }
-        row.push_str(&format!(" {} |", stats.blank));
-        if detailed {
-            row.push_str(&format!(" {} | {} |", stats.low_load, stats.high_load));
-        }
-        row.push_str(&format!(" {:.1}% |", calculate_density(&stats)));
+        let mut row = if detailed {
+            format!("| {} | {} | {} | {} | {} | {} | {} | {:.1}% |",
+                lang, stats.files, stats.total, stats.pure_code, stats.mixed, stats.pure_comment, stats.blank, calculate_density(&stats))
+        } else {
+            format!("| {} | {} | {} | {} | {} | {} |",
+                lang, stats.files, stats.total, stats.pure_code + stats.mixed, stats.pure_comment, stats.blank)
+        };
         println!("{}", row);
     }
 
-    let mut footer = format!("| **Total** | **{}** | **{}** | **{}** | **{}** |",
-        total_stats.files, total_stats.total, total_stats.code, total_stats.comment);
-    if detailed {
-        footer.push_str(&format!(" **{}** | **{}** | **{}** |", 
-            total_stats.inline_comments, total_stats.block_comments, total_stats.doc_comments));
-    }
-    footer.push_str(&format!(" **{}** |", total_stats.blank));
-    if detailed {
-        footer.push_str(&format!(" **{}** | **{}** |", total_stats.low_load, total_stats.high_load));
-    }
-    footer.push_str(&format!(" **{:.1}%** |", calculate_density(&total_stats)));
+    let mut footer = if detailed {
+        format!("| **Total** | **{}** | **{}** | **{}** | **{}** | **{}** | **{}** | **{:.1}%** |",
+            total_stats.files, total_stats.total, total_stats.pure_code, total_stats.mixed, total_stats.pure_comment, total_stats.blank, calculate_density(&total_stats))
+    } else {
+        format!("| **Total** | **{}** | **{}** | **{}** | **{}** | **{}** |",
+            total_stats.files, total_stats.total, total_stats.pure_code + total_stats.mixed, total_stats.pure_comment, total_stats.blank)
+    };
     println!("{}", footer);
 }
 
@@ -348,11 +337,11 @@ fn render_json(results: &BTreeMap<String, FileStats>) {
         print!("  \"{}\": {{", lang);
         print!("\"files\": {}, ", stats.files);
         print!("\"total\": {}, ", stats.total);
-        print!("\"code\": {}, ", stats.code);
-        print!("\"comment\": {}, ", stats.comment);
+        print!("\"pure_code\": {}, ", stats.pure_code);
+        print!("\"pure_comment\": {}, ", stats.pure_comment);
+        print!("\"mixed\": {}, ", stats.mixed);
         print!("\"blank\": {}, ", stats.blank);
         print!("\"low_load\": {}, ", stats.low_load);
-        print!("\"medium_load\": {}, ", stats.medium_load);
         print!("\"high_load\": {}, ", stats.high_load);
         print!("\"inline\": {}, ", stats.inline_comments);
         print!("\"block\": {}, ", stats.block_comments);
@@ -372,41 +361,31 @@ fn render_yaml(results: &BTreeMap<String, FileStats>) {
         println!("{}:", lang);
         println!("  files: {}", stats.files);
         println!("  total: {}", stats.total);
-        println!("  code: {}", stats.code);
-        println!("  comment: {}", stats.comment);
+        println!("  pure_code: {}", stats.pure_code);
+        println!("  pure_comment: {}", stats.pure_comment);
+        println!("  mixed: {}", stats.mixed);
         println!("  blank: {}", stats.blank);
         println!("  low_load: {}", stats.low_load);
-        println!("  medium_load: {}", stats.medium_load);
         println!("  high_load: {}", stats.high_load);
-        println!("  inline: {}", stats.inline_comments);
-        println!("  block: {}", stats.block_comments);
-        println!("  doc: {}", stats.doc_comments);
     }
 }
 
 fn render_csv(results: &BTreeMap<String, FileStats>, detailed: bool) {
-    let mut header = String::from("Language,Files,Lines,Code,Comments");
-    if detailed {
-        header.push_str(",Inline,Block,Doc");
-    }
-    header.push_str(",Blank");
-    if detailed {
-        header.push_str(",LowLoad,HighLoad");
-    }
-    header.push_str(",Density");
+    let mut header = if detailed {
+        String::from("Language,Files,Lines,PureCode,Mixed,Comments,Blank,Density")
+    } else {
+        String::from("Language,Files,Lines,Code,Comments,Blank")
+    };
     println!("{}", header);
     
     for (lang, stats) in results {
-        let mut row = format!("{},{},{},{},{}",
-            lang, stats.files, stats.total, stats.code, stats.comment);
-        if detailed {
-            row.push_str(&format!(",{},{},{}", stats.inline_comments, stats.block_comments, stats.doc_comments));
-        }
-        row.push_str(&format!(",{}", stats.blank));
-        if detailed {
-            row.push_str(&format!(",{},{}", stats.low_load, stats.high_load));
-        }
-        row.push_str(&format!(",{}", calculate_density(stats)));
+        let mut row = if detailed {
+            format!("{},{},{},{},{},{},{},{}",
+                lang, stats.files, stats.total, stats.pure_code, stats.mixed, stats.pure_comment, stats.blank, calculate_density(stats))
+        } else {
+            format!("{},{},{},{},{},{}",
+                lang, stats.files, stats.total, stats.pure_code + stats.mixed, stats.pure_comment, stats.blank)
+        };
         println!("{}", row);
     }
 }

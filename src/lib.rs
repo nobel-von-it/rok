@@ -4,12 +4,21 @@ use memchr::memchr;
 // Include the generated code
 include!(concat!(env!("OUT_DIR"), "/languages_generated.rs"));
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum LineCategory {
+    Blank,
+    PureCode,
+    PureComment,
+    Mixed,
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FileStats {
     pub files: usize,
     pub total: usize,
-    pub code: usize,
-    pub comment: usize,
+    pub pure_code: usize,
+    pub pure_comment: usize,
+    pub mixed: usize,
     pub blank: usize,
     pub low_load: usize,
     pub medium_load: usize,
@@ -23,8 +32,9 @@ impl FileStats {
     pub fn add(&mut self, other: &FileStats) {
         self.files += other.files;
         self.total += other.total;
-        self.code += other.code;
-        self.comment += other.comment;
+        self.pure_code += other.pure_code;
+        self.pure_comment += other.pure_comment;
+        self.mixed += other.mixed;
         self.blank += other.blank;
         self.low_load += other.low_load;
         self.medium_load += other.medium_load;
@@ -61,7 +71,7 @@ pub fn analyze_file(path: &Path, rules: &LanguageRules) -> Result<FileStats, std
         if trimmed.is_empty() {
             if in_multiline {
                 if in_doc_block { stats.doc_comments += 1; } else { stats.block_comments += 1; }
-                stats.comment += 1;
+                stats.pure_comment += 1;
             } else {
                 stats.blank += 1;
             }
@@ -158,30 +168,42 @@ pub fn analyze_file(path: &Path, rules: &LanguageRules) -> Result<FileStats, std
         }
 
         // Final counts for the line
-        if has_code {
-            stats.code += 1;
+        let category = if has_code {
             if has_comment {
-                stats.inline_comments += 1;
-                stats.comment += 1;
+                LineCategory::Mixed
+            } else {
+                LineCategory::PureCode
             }
+        } else if has_comment {
+            LineCategory::PureComment
+        } else {
+            LineCategory::Blank
+        };
+
+        match category {
+            LineCategory::PureCode => stats.pure_code += 1,
+            LineCategory::PureComment => {
+                stats.pure_comment += 1;
+                if in_multiline || in_doc_block {
+                    if in_doc_block { stats.doc_comments += 1; } else { stats.block_comments += 1; }
+                } else if is_doc_comment {
+                    stats.doc_comments += 1;
+                }
+            }
+            LineCategory::Mixed => {
+                stats.mixed += 1;
+                stats.inline_comments += 1;
+            }
+            LineCategory::Blank => stats.blank += 1,
+        }
+
+        if has_code {
             // Basic load analytics (simplified for speed)
             if is_low_load(trimmed) {
                 stats.low_load += 1;
             } else {
-                // For simplicity, we count anything not low as high/medium if it has operators
-                // We could implement keywords lookup here if needed, but it's expensive
-                // Let's stick to the density formula: (Code - Low) / Code
                 stats.high_load += 1; 
             }
-        } else if has_comment {
-            stats.comment += 1;
-            if in_multiline || in_doc_block {
-                if in_doc_block { stats.doc_comments += 1; } else { stats.block_comments += 1; }
-            } else if is_doc_comment {
-                stats.doc_comments += 1;
-            }
-        } else {
-            stats.blank += 1;
         }
 
         pos = line_end + 1;
